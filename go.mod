@@ -12,7 +12,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
 
-require golang.org/x/crypto v0.62.0 // indirect
+require golang.org/x/crypto v0.62.0
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
