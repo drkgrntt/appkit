@@ -97,3 +97,25 @@ func TestScan(t *testing.T) {
 		t.Errorf("%d errors, want 3:\n%s", len(r.errors), all)
 	}
 }
+
+func TestColumnNamesTheOwner(t *testing.T) {
+	r := sqllint.Rules{Tables: []string{"wins"}, Column: "user_id"}
+	for _, bad := range []string{
+		`SELECT id FROM wins WHERE id = $1`,
+		`SELECT id FROM wins WHERE id = $1 AND org_id = $2`,
+		`UPDATE wins SET title = $1 WHERE created_by_user_id = $2`,
+		`INSERT INTO wins (title) VALUES ($1)`,
+	} {
+		if r.Problem(bad) == "" {
+			t.Errorf("not flagged: %s", bad)
+		}
+	}
+	for _, good := range []string{
+		`SELECT id FROM wins WHERE id = $1 AND user_id = $2`,
+		`INSERT INTO wins (user_id, title) VALUES ($1, $2)`,
+	} {
+		if why := r.Problem(good); why != "" {
+			t.Errorf("flagged: %s (%s)", good, why)
+		}
+	}
+}

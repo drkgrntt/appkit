@@ -1,5 +1,6 @@
-// Package sqllint is a test check for apps where rows belong to an org: every
-// SQL statement that touches an owned table must filter or insert org_id. It
+// Package sqllint is a test check for apps where rows belong to an org (or a
+// user): every SQL statement that touches an owned table must filter or insert
+// org_id (or the column Rules names). It
 // scans the SQL string literals in the Go code. It cannot see SQL built from
 // pieces at run time, so a statement assembled that way needs its own
 // cross-tenant test.
@@ -22,6 +23,8 @@ import (
 type Rules struct {
 	// Tables are the tables whose rows belong to an org.
 	Tables []string
+	// Column says whose a row is. Empty means org_id.
+	Column string
 	// Dynamic matches a literal whose table name is added at run time. Nil
 	// means TrailingKeyword.
 	Dynamic *regexp.Regexp
@@ -35,13 +38,16 @@ type Rules struct {
 // TrailingKeyword matches a literal ending in the keyword a table name follows.
 var TrailingKeyword = regexp.MustCompile(`(?is)(^\s*(SELECT|DELETE|INSERT)\b.*\b(FROM|JOIN|INTO)\s*$)|(^\s*UPDATE\s*$)`)
 
-var (
-	orgFilter = regexp.MustCompile(`(?i)\borg_id\s*=`)
-	orgColumn = regexp.MustCompile(`(?i)\borg_id\b`)
-	// A row found by its secret hash decides the org, so it cannot be filtered
-	// by an org it does not know yet.
-	bySecret = regexp.MustCompile(`(?is)\bWHERE\b[^;]*\b(previous_)?token_hash\s*=\s*\$`)
-)
+// A row found by its secret hash decides the org, so it cannot be filtered by
+// an org it does not know yet.
+var bySecret = regexp.MustCompile(`(?is)\bWHERE\b[^;]*\b(previous_)?token_hash\s*=\s*\$`)
+
+func (r Rules) column() string {
+	if r.Column == "" {
+		return "org_id"
+	}
+	return r.Column
+}
 
 func (r Rules) tables() string { return "(" + strings.Join(r.Tables, "|") + ")" }
 
@@ -61,18 +67,21 @@ func (r Rules) Problem(sql string) string {
 			reads++
 		}
 	}
-	// The column list of an INSERT, to check org_id is in it.
+	column := r.column()
+	filter := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(column) + `\s*=`)
+	named := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(column) + `\b`)
+	// The column list of an INSERT, to check the column is in it.
 	insertCols := regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+` + r.tables() + `\s*\(([^)]*)\)`)
 	for _, m := range insertCols.FindAllStringSubmatch(sql, -1) {
-		if !orgColumn.MatchString(m[2]) {
-			return "INSERT into " + m[1] + " does not set org_id"
+		if !named.MatchString(m[2]) {
+			return "INSERT into " + m[1] + " does not set " + column
 		}
 	}
 	if reads == 0 || bySecret.MatchString(sql) || slices.Contains(r.Exempt, sql) {
 		return ""
 	}
-	if got := len(orgFilter.FindAllString(sql, -1)); got < reads {
-		return "reads or changes an owned table " + plural(reads) + " but filters org_id " + plural(got)
+	if got := len(filter.FindAllString(sql, -1)); got < reads {
+		return "reads or changes an owned table " + plural(reads) + " but filters " + column + " " + plural(got)
 	}
 	return ""
 }
