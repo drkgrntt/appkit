@@ -168,6 +168,23 @@ func Change(ctx context.Context, db *sql.DB, userID uuid.UUID, current, next str
 	return tx.Commit()
 }
 
+// Verify checks a signed-in user's current password, for changes that ask for it
+// again. A wrong password or unknown user is ErrWrongPassword.
+func Verify(ctx context.Context, db *sql.DB, userID uuid.UUID, current string) error {
+	var hash []byte
+	err := db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrWrongPassword
+	}
+	if err != nil {
+		return fmt.Errorf("find user: %w", err)
+	}
+	if len(current) > Max || bcrypt.CompareHashAndPassword(hash, []byte(current)) != nil {
+		return ErrWrongPassword
+	}
+	return nil
+}
+
 // Reset is the operator setting a new password for an existing account, found
 // by email in any letter case. An email with no account is ErrNoUser. after
 // runs in the same transaction; it must end the account's sessions and revoke

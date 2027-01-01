@@ -65,6 +65,20 @@ func (l *windowLimiter) refund(key string) {
 	}
 }
 
+// Limiter allows max uses of one key per window, for a limit on something other
+// than the client, such as the address a mail goes to. Counts are in memory.
+type Limiter struct {
+	l   windowLimiter
+	now func() time.Time
+}
+
+func NewLimiter(max int, window time.Duration, now func() time.Time) *Limiter {
+	return &Limiter{l: windowLimiter{max: max, window: window, hits: map[string]*hitWindow{}}, now: now}
+}
+
+// Allow counts one use and reports whether it was within the limit.
+func (l *Limiter) Allow(key string) bool { return l.l.allow(key, l.now()) }
+
 // Budget caps failed attempts two ways. Per (client, account): a person who
 // keeps failing is stopped, but only for their own address, so someone who knows
 // an account's email cannot lock the real owner out from elsewhere. Per account

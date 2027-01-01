@@ -107,23 +107,13 @@ func (s Store) Switch(ctx context.Context, db *sql.DB, sessionID, userID, orgID 
 }
 
 // EndAll signs an account out of every org, inside the caller's transaction.
-// Each statement names one org, so it goes org by org.
+//
+// It is the one statement on sessions that names no org, and an app's rule that
+// every statement does must exempt it. Going org by org would miss a session
+// that switched to an org already done.
 func (s Store) EndAll(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM orgs`)
-	if err != nil {
-		return err
-	}
-	orgs, err := ids(rows)
-	if err != nil {
-		return err
-	}
-	for _, org := range orgs {
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM sessions WHERE org_id = $1 AND user_id = $2`, org, userID); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	return err
 }
 
 // Prune removes expired sessions, one org at a time, and returns how many.

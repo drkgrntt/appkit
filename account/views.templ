@@ -1,0 +1,105 @@
+package account
+
+templ errorText(message string) {
+	if message != "" {
+		<p class="error" role="alert">{ message }</p>
+	}
+}
+
+templ notice(title, text, href, linkText string) {
+	<main class="page page-narrow">
+		<h1>{ title }</h1>
+		<p>{ text }</p>
+		<p><a href={ templ.SafeURL(href) }>{ linkText }</a></p>
+	</main>
+}
+
+templ forgotForm(message string) {
+	<main class="page page-narrow">
+		<h1>Forgot password</h1>
+		@errorText(message)
+		<form method="post" action={ templ.SafeURL(ForgotPath) } class="form">
+			<div class="field">
+				<label for="email">Email</label>
+				<input id="email" name="email" type="email" required autocomplete="username" maxlength="254"/>
+			</div>
+			<button type="submit">Send a link</button>
+		</form>
+		<p><a href="/login">Back to log in</a></p>
+	</main>
+}
+
+// linkToken is the field the script fills from the link.
+templ linkToken(token string) {
+	<input type="hidden" name="token" value={ token } data-link-token/>
+	<p class="error" role="alert" data-link-missing hidden>Open the link from your email again.</p>
+	<noscript><p class="error">This page needs JavaScript to read your link.</p></noscript>
+	<script src={ ScriptPath } defer></script>
+}
+
+templ resetForm(token, message string) {
+	<main class="page page-narrow">
+		<h1>New password</h1>
+		@errorText(message)
+		<form method="post" action={ templ.SafeURL(ResetPath) } class="form">
+			@linkToken(token)
+			<div class="field">
+				<label for="new_password">New password</label>
+				<input id="new_password" name="new_password" type="password" required autocomplete="new-password" minlength="8" maxlength="72"/>
+			</div>
+			<div class="field">
+				<label for="confirm_password">New password again</label>
+				<input id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" minlength="8" maxlength="72"/>
+			</div>
+			<button type="submit">Set password</button>
+		</form>
+	</main>
+}
+
+templ confirmForm(token string) {
+	<main class="page page-narrow">
+		<h1>Confirm email</h1>
+		<p>Use this address to log in from now on.</p>
+		<form method="post" action={ templ.SafeURL(ConfirmPath) } class="form">
+			@linkToken(token)
+			<button type="submit">Confirm email</button>
+		</form>
+	</main>
+}
+
+// ForgotLink goes under the log in form, when email is on.
+templ ForgotLink() {
+	<p><a href={ templ.SafeURL(ForgotPath) }>Forgot password?</a></p>
+}
+
+// ChangeEmail is the account page's section, for an app with email on and an
+// account that is not shared.
+templ ChangeEmail(errText, message string) {
+	<h2>Change email</h2>
+	<div class="form">
+		<p class="muted">We send a link to the new address. The change happens when you confirm it.</p>
+		@errorText(errText)
+		if message != "" {
+			<p role="status">{ message }</p>
+		}
+		<form method="post" action={ templ.SafeURL(EmailPath) } class="form">
+			<div class="field">
+				<label for="new_email">New email</label>
+				<input id="new_email" name="new_email" type="email" required autocomplete="email" maxlength="254"/>
+			</div>
+			<div class="field">
+				<label for="email_password">Current password</label>
+				<input id="email_password" name="current_password" type="password" required autocomplete="current-password"/>
+			</div>
+			<div class="actions"><button type="submit">Change email</button></div>
+		</form>
+	</div>
+}
+
+// SignOutEverywhere is the Settings button, for an account that is not shared.
+templ SignOutEverywhere() {
+	<p class="muted">Sign out everywhere ends every browser session, this one included, and cancels any pending password or email link. API tokens keep working.</p>
+	<form method="post" action={ templ.SafeURL(SignOutPath) } class="actions">
+		<button type="submit" class="button-quiet">Sign out everywhere</button>
+	</form>
+}

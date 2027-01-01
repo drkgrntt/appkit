@@ -9,6 +9,8 @@ Shared plumbing for small Go web apps built on Fiber and Postgres.
 | `db` | Connection settings, pool setup and goose migrations (your app embeds its own) |
 | `httpx` | Per-client rate limits and login budget, security headers and CSP, same-origin check, access-form URL check |
 | `password` | bcrypt passwords: sign in, change and reset, with an app hook in the same transaction |
+| `account` | Forgot password, change email and sign out everywhere: routes, emailed single-use links and the pages |
+| `mail` | Plain-text email through Mailgun (`MG_DOMAIN`, `MG_KEY`, `MG_FROM`, optional `MG_API_BASE`) |
 | `apikey` | API tokens: how one is made, hashed and named. `apikey/orgkeys` (one org per token) and `apikey/userkeys` (one user, with expiry) keep the records |
 | `mcpauth` | Bearer-token check in front of an MCP handler, with an Origin check and a bad-token limit |
 | `session` | Browser sessions: tokens, lifetimes, the cookie, rotating and signing out. `session/orgsessions` (one org at a time, with switching) and `session/usersessions` (one user) keep the records |
@@ -23,6 +25,7 @@ Notes:
 - `password` leaves ending sessions, revoking tokens and refusing a demo account to your app. It expects a `users` table with `id`, `email`, `password_hash` and `updated_at`.
 - `orgkeys` and `userkeys` leave who may make or revoke a token, and refusing a demo account, to your app. Their package comments list the columns they expect.
 - `session` stores only a hash of each token. `orgsessions` and `usersessions` expect a `sessions` table whose columns their package comments list. Which paths are public, and what happens to sessions when a member is removed, are your app's.
+- `account` expects five more columns on `users` and a trigger that clears them when the password or email changes; its package comment lists them. Add the paths `account.Public` names to your app's public ones, and keep your same-origin check in front of every route.
 - `sqllint` only reads the directories you give it.
 - `ui.WithBase` puts `ui/base.css` in front of your stylesheet, so the page still loads one file at one address. Your stylesheet sets `--accent`, `--accent-soft` and `--accent-text` (light, dark and `data-theme="dark"`) and your own menu breakpoint. Hash the file it serves, not the one on disk, if you version its address.
 - `ui` is written in [templ](https://templ.guide). Use the templ version in `go.mod`; `make generate` rewrites the committed `ui_templ.go`.

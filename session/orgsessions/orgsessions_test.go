@@ -259,6 +259,46 @@ func TestEndAllAndPrune(t *testing.T) {
 	}
 }
 
+// A session that switches org while EndAll runs must not slip past it. The
+// trigger stands in for the switch: after each delete statement, it moves what
+// is left into the org just emptied.
+func TestEndAllCannotBeEscapedBySwitchingOrg(t *testing.T) {
+	db := open(t)
+	user := newID(t, db, "users")
+	for range 2 {
+		org := newID(t, db, "orgs")
+		join(t, db, user, org)
+		if _, err := store.Create(ctx, db, user, org, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(t, db, `CREATE FUNCTION switch_away() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			UPDATE sessions SET org_id = g.org_id FROM (SELECT org_id FROM gone LIMIT 1) g;
+			RETURN NULL;
+		END $$`)
+	exec(t, db, `CREATE TRIGGER switch_away AFTER DELETE ON sessions
+		REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION switch_away()`)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EndAll(ctx, tx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, db, user); n != 0 {
+		t.Errorf("%d sessions escaped", n)
+	}
+}
+
+// Signing an account out everywhere is the one statement on sessions that names
+// no org: it is about the account, and going org by org could miss a session
+// that moved between statements.
+const endAll = `DELETE FROM sessions WHERE user_id = $1`
+
 func TestEverySQLStatementFiltersByOrg(t *testing.T) {
-	sqllint.Rules{Tables: []string{"sessions"}}.Scan(t, 5, ".")
+	sqllint.Rules{Tables: []string{"sessions"}, Exempt: []string{endAll}}.Scan(t, 5, ".")
 }
