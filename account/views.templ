@@ -103,3 +103,9 @@ templ SignOutEverywhere() {
 		<button type="submit" class="button-quiet">Sign out everywhere</button>
 	</form>
 }
+
+// LinkToken is the field an emailed link's token goes in, for other pages
+// reached the same way. It needs Mount's script route.
+templ LinkToken(token string) {
+	@linkToken(token)
+}

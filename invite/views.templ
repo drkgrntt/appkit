@@ -1,0 +1,113 @@
+package invite
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/drkgrntt/appkit/account"
+)
+
+type sectionData struct {
+	Pending        []Pending
+	Members, Limit int
+	Error, Message string
+	Location       *time.Location
+}
+
+templ errorText(message string) {
+	if message != "" {
+		<p class="error" role="alert">{ message }</p>
+	}
+}
+
+templ section(d sectionData) {
+	<h2>Invite someone</h2>
+	<div class="form">
+		<p class="muted">We email a link that works once, for 3 days. They join as a member.</p>
+		@errorText(d.Error)
+		if d.Message != "" {
+			<p role="status">{ d.Message }</p>
+		}
+		<form method="post" action={ templ.SafeURL(CreatePath) } class="form">
+			<div class="field">
+				<label for="invite_email">Email</label>
+				<input id="invite_email" name="email" type="email" required autocomplete="off" maxlength="254"/>
+			</div>
+			<div class="actions"><button type="submit">Send invite</button></div>
+		</form>
+	</div>
+	if len(d.Pending) > 0 {
+		<h3>Pending invites</h3>
+		<ul class="items">
+			for _, p := range d.Pending {
+				<li class="item">
+					<div class="item-body">
+						<span>{ p.Email }</span>
+						<p class="muted">expires { p.Expires.In(d.Location).Format("2006-01-02 15:04 MST") }</p>
+					</div>
+					<form method="post" action={ templ.SafeURL(CreatePath + "/" + p.ID.String() + "/revoke") }>
+						<button type="submit" class="button-quiet" aria-label={ "Revoke the invite for " + p.Email }>Revoke</button>
+					</form>
+				</li>
+			}
+		</ul>
+	}
+	<p class="muted">{ fmt.Sprintf("%d of %d places used, counting pending invites.", d.Members+len(d.Pending), d.Limit) }</p>
+}
+
+templ notice(title, text string) {
+	<main class="page page-narrow">
+		<h1>{ title }</h1>
+		<p>{ text }</p>
+		<p><a href="/login">Log in</a></p>
+	</main>
+}
+
+templ startForm() {
+	<main class="page page-narrow">
+		<h1>Invitation</h1>
+		<form method="post" action={ templ.SafeURL(AcceptPath) } class="form">
+			@account.LinkToken("")
+			<button type="submit">Continue</button>
+		</form>
+	</main>
+}
+
+templ createForm(org, email, token, message string) {
+	<main class="page page-narrow">
+		<h1>Join { org }</h1>
+		<p>Choose a password for { email }.</p>
+		@errorText(message)
+		<form method="post" action={ templ.SafeURL(AcceptPath) } class="form">
+			@account.LinkToken(token)
+			<input type="hidden" name="step" value={ stepCreate }/>
+			<div class="field">
+				<label for="new_password">Password</label>
+				<input id="new_password" name="new_password" type="password" required autocomplete="new-password" minlength="8" maxlength="72"/>
+			</div>
+			<div class="field">
+				<label for="confirm_password">Password again</label>
+				<input id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" minlength="8" maxlength="72"/>
+			</div>
+			<button type="submit">Create account and join</button>
+		</form>
+	</main>
+}
+
+templ joinForm(org, email, token, message string) {
+	<main class="page page-narrow">
+		<h1>Join { org }</h1>
+		<p>{ email } already has an account. Log in to it to join.</p>
+		@errorText(message)
+		<form method="post" action={ templ.SafeURL(AcceptPath) } class="form">
+			@account.LinkToken(token)
+			<input type="hidden" name="step" value={ stepJoin }/>
+			<div class="field">
+				<label for="password">Password</label>
+				<input id="password" name="password" type="password" required autocomplete="current-password"/>
+			</div>
+			<button type="submit">Log in and join</button>
+		</form>
+		<p><a href="/forgot-password">Forgot password?</a></p>
+	</main>
+}

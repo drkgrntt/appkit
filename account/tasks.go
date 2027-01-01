@@ -18,19 +18,23 @@ type Tasks struct {
 
 func NewTasks() *Tasks { return &Tasks{slots: make(chan struct{}, maxTasks)} }
 
+// Run starts f after the response, for another package's mail. It never blocks,
+// and drops f if too many are already running.
+func (t *Tasks) Run(f func()) { t.run(f) }
+
 // run starts f, or drops it if too many are already running. It never blocks.
 func (t *Tasks) run(f func()) {
 	select {
 	case t.slots <- struct{}{}:
 	default:
-		slog.Warn("account mail dropped: too many being sent at once")
+		slog.Warn("mail dropped: too many being sent at once")
 		return
 	}
 	t.wg.Add(1)
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				slog.Error("account mail panicked", "panic", v)
+				slog.Error("mail task panicked", "panic", v)
 			}
 			<-t.slots
 			t.wg.Done()
