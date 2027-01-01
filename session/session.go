@@ -33,6 +33,12 @@ const (
 	Overlap = 5 * time.Minute
 )
 
+// Querier is what finding a session needs: a *sql.DB, or a *sql.Tx to look
+// without taking another connection.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // ErrNoSession means the token belongs to no live session.
 var ErrNoSession = errors.New("no session")
 

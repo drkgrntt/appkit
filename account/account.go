@@ -326,7 +326,7 @@ func (h handler) reset(c *fiber.Ctx) error {
 	})
 	h.ClearSession(c)
 	return h.Page(c, "Password changed", notice("Password changed",
-		strings.TrimSpace("You are signed out everywhere. Log in with the new password. "+h.ResetNote), "/login", "Log in"))
+		strings.TrimSpace("You are signed out everywhere, and any connected apps are disconnected. Log in with the new password. "+h.ResetNote), "/login", "Log in"))
 }
 
 func (h handler) changeEmail(c *fiber.Ctx, guesses *httpx.Budget, sends *httpx.Limiter) error {

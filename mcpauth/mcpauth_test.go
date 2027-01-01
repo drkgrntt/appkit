@@ -107,15 +107,64 @@ func TestBadTokensAreLimited(t *testing.T) {
 			t.Fatalf("try %d: %d", i+1, status)
 		}
 	}
-	status, body, _ := do(t, a, "POST", "Authorization", "Bearer good")
+	status, body, _ := do(t, a, "POST", "Authorization", "Bearer nope")
 	if status != 429 || body != "Too many bad tokens. Wait a few minutes." {
-		t.Errorf("after the limit: %d %q", status, body)
+		t.Errorf("a bad token after the limit: %d %q", status, body)
 	}
-	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer good", "CF-Connecting-IP", "192.0.2.9"); status != 200 {
+	// Clients share addresses, so a good token is never locked out by others.
+	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer good"); status != 200 {
+		t.Errorf("a good token after the limit: %d", status)
+	}
+	// A client with no token still learns where to sign in.
+	if status, _, _ := do(t, a, "POST"); status != 401 {
+		t.Errorf("no token after the limit: %d", status)
+	}
+	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer nope", "CF-Connecting-IP", "192.0.2.9"); status != 401 {
 		t.Errorf("another client: %d", status)
 	}
 	now = now.Add(mcpauth.Window)
-	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer good"); status != 200 {
+	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer nope"); status != 401 {
 		t.Errorf("after the window: %d", status)
+	}
+}
+
+func TestResourceMetadataAndDeadTokens(t *testing.T) {
+	now := time.Now()
+	const where = "https://app.example.com/.well-known/oauth-protected-resource/mcp"
+	a := fiber.New(fiber.Config{ErrorHandler: apperr.Handler})
+	a.Post("/mcp", mcpauth.New(mcpauth.Config{
+		BaseURL: "https://app.example.com", Now: func() time.Time { return now }, ResourceMetadata: where,
+		Authenticate: func(_ context.Context, secret string, _ time.Time) (mcpauth.Scope, error) {
+			switch secret {
+			case "good":
+				return func(ctx context.Context) context.Context { return ctx }, nil
+			case "dead":
+				return nil, mcpauth.ErrExpired
+			}
+			return nil, apikey.ErrNoToken
+		},
+		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	}))
+	const plain = `Bearer resource_metadata="` + where + `"`
+	const invalid = plain + `, error="invalid_token"`
+	if _, _, auth := do(t, a, "POST"); auth != plain {
+		t.Errorf("no token: %q", auth)
+	}
+	// An expired token is a client that needs to refresh, not a guess.
+	for range mcpauth.MaxFailures * 2 {
+		if status, _, auth := do(t, a, "POST", "Authorization", "Bearer dead"); status != 401 || auth != invalid {
+			t.Fatalf("dead: %d %q", status, auth)
+		}
+	}
+	for range mcpauth.MaxFailures {
+		if status, _, auth := do(t, a, "POST", "Authorization", "Bearer nope"); status != 401 || auth != invalid {
+			t.Fatalf("garbage: %d %q", status, auth)
+		}
+	}
+	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer nope"); status != 429 {
+		t.Errorf("garbage no longer counts: %d", status)
+	}
+	if status, _, _ := do(t, a, "POST", "Authorization", "Bearer dead"); status != 401 {
+		t.Errorf("an expired token must still be told to refresh: %d", status)
 	}
 }

@@ -98,7 +98,7 @@ templ ChangeEmail(errText, message string) {
 
 // SignOutEverywhere is the Settings button, for an account that is not shared.
 templ SignOutEverywhere() {
-	<p class="muted">Sign out everywhere ends every browser session, this one included, and cancels any pending password or email link. API tokens keep working.</p>
+	<p class="muted">Sign out everywhere ends every browser session, this one included, cancels any pending password or email link, and disconnects connected apps. API tokens keep working.</p>
 	<form method="post" action={ templ.SafeURL(SignOutPath) } class="actions">
 		<button type="submit" class="button-quiet">Sign out everywhere</button>
 	</form>

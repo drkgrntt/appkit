@@ -1,0 +1,130 @@
+package oauth
+
+import (
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/drkgrntt/appkit/orgctx"
+)
+
+type consentData struct {
+	App, Client, Host, Email string
+	Fields                   url.Values
+	Orgs                     []orgctx.Choice
+	UsesOrgs, Allowed        bool
+}
+
+type sectionData struct {
+	URL      string
+	Grants   []Grant
+	ShowUser bool
+	Location *time.Location
+}
+
+// keys are the fields of a request in a fixed order.
+func keys(v url.Values) []string {
+	out := make([]string, 0, len(v))
+	for k := range v {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func access(write bool) string {
+	if write {
+		return "Can read and change"
+	}
+	return "Can read"
+}
+
+// requestFields carries the request over the post, where it is checked again.
+templ requestFields(v url.Values) {
+	for _, k := range keys(v) {
+		<input type="hidden" name={ k } value={ v.Get(k) }/>
+	}
+}
+
+templ consent(d consentData) {
+	<main class="page page-narrow">
+		<h1>Connect an app to { d.App }</h1>
+		<p>You are logged in as <strong>{ d.Email }</strong>.</p>
+		<form method="post" action={ templ.SafeURL(AuthorizePath) } class="actions">
+			@requestFields(d.Fields)
+			<button type="submit" name="decision" value="logout" class="button-quiet">Log out and use another account</button>
+		</form>
+		<p>An app calling itself <strong>{ d.Client }</strong> wants access. You will be sent back to <strong>{ d.Host }</strong>.</p>
+		if !d.Allowed {
+			<p class="error" role="alert">This account can't connect apps. Only an owner can, and the demo account can't.</p>
+			<form method="post" action={ templ.SafeURL(AuthorizePath) } class="form">
+				@requestFields(d.Fields)
+				<div class="actions"><button type="submit" name="decision" value="cancel">Cancel</button></div>
+			</form>
+		} else {
+			<p class="muted">Only continue if you started this yourself, just now.</p>
+			<form method="post" action={ templ.SafeURL(AuthorizePath) } class="form">
+				@requestFields(d.Fields)
+				if d.UsesOrgs {
+					<div class="field">
+						<label for="org_id">Organization</label>
+						<select id="org_id" name="org_id" required>
+							for _, o := range d.Orgs {
+								<option value={ o.ID.String() }>{ o.Name }</option>
+							}
+						</select>
+					</div>
+				}
+				<div class="field">
+					<label><input type="checkbox" name="allow_write" value="1"/> Allow changes</label>
+					<p class="muted">Without this it can only read.</p>
+				</div>
+				<div class="actions">
+					<button type="submit" name="decision" value="allow">Allow</button>
+					<button type="submit" name="decision" value="cancel" class="button-quiet">Cancel</button>
+				</div>
+			</form>
+		}
+	</main>
+}
+
+templ refused(app string) {
+	<main class="page page-narrow">
+		<h1>Can't connect</h1>
+		<p>That request to connect an app to { app } is not valid. Nothing was shared. Start again from the app, and if it keeps happening, remove the connection there and add it again.</p>
+	</main>
+}
+
+templ section(d sectionData) {
+	<h2>Connected apps</h2>
+	<p class="muted">To connect Claude or ChatGPT, add a custom connector there with this address:</p>
+	<p><code>{ d.URL }</code></p>
+	if len(d.Grants) == 0 {
+		<p class="muted">No apps are connected.</p>
+	} else {
+		<ul class="items">
+			for _, g := range d.Grants {
+				<li class="item">
+					<div class="item-body">
+						<span>{ g.ClientName } ({ g.RedirectHost })</span>
+						<p class="muted">
+							{ access(g.CanWrite) }.
+							if d.ShowUser {
+								Connected by { g.Email }
+							} else {
+								Connected
+							}
+							on { g.CreatedAt.In(d.Location).Format("2006-01-02") }.
+							if g.LastUsedAt != nil {
+								Last used { g.LastUsedAt.In(d.Location).Format("2006-01-02 15:04 MST") }.
+							}
+						</p>
+					</div>
+					<form method="post" action={ templ.SafeURL(RevokePath + "/" + g.ID.String() + "/revoke") }>
+						<button type="submit" class="button-quiet" aria-label={ "Disconnect " + g.ClientName }>Disconnect</button>
+					</form>
+				</li>
+			}
+		</ul>
+	}
+}

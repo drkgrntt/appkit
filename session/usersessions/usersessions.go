@@ -35,7 +35,7 @@ func Create(ctx context.Context, db *sql.DB, userID uuid.UUID, now time.Time) (s
 
 // Find accepts the current token or, briefly after a rotation, the previous
 // one.
-func Find(ctx context.Context, db *sql.DB, token string, now time.Time) (session.Session, error) {
+func Find(ctx context.Context, db session.Querier, token string, now time.Time) (session.Session, error) {
 	if token == "" {
 		return session.Session{}, session.ErrNoSession
 	}
