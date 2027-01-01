@@ -18,13 +18,15 @@ import (
 	"github.com/drkgrntt/appkit/account"
 	"github.com/drkgrntt/appkit/httpx"
 	"github.com/drkgrntt/appkit/mail"
+	"github.com/drkgrntt/appkit/mcpauth"
 	"github.com/drkgrntt/appkit/session"
 )
 
 // The routes. MCPPath is not mounted here: it is the resource the tokens are
-// for, and the app serves it with mcpauth.
+// for, and the app serves it with mcpauth. With orgs, each org's own address
+// (mcpauth.OrgPath) is a resource too.
 const (
-	MCPPath       = "/mcp"
+	MCPPath       = mcpauth.Path
 	AuthorizePath = "/oauth/authorize"
 	TokenPath     = "/oauth/token"
 	RegisterPath  = "/oauth/register"
@@ -43,12 +45,20 @@ func Public(path string) bool {
 		ServerPath + MCPPath, "/.well-known/openid-configuration", "/.well-known/openid-configuration" + MCPPath:
 		return true
 	}
+	// The same, for an org's own address.
+	for _, prefix := range []string{ResourcePath, ServerPath, "/.well-known/openid-configuration"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			if _, ok := mcpauth.ParseOrgPath(rest); ok {
+				return true
+			}
+		}
+	}
 	return false
 }
 
 // CookieFree reports whether path takes writes from another origin: the two
 // endpoints a client's server calls, which read no cookie. Pass it to
-// httpx.SameOrigin, along with the MCP path.
+// httpx.SameOrigin, along with mcpauth.IsPath.
 func CookieFree(path string) bool { return path == TokenPath || path == RegisterPath }
 
 // MetadataURL is what mcpauth.Config.ResourceMetadata should be.
@@ -103,6 +113,9 @@ func Mount(app fiber.Router, cfg Config) *Server {
 		failed: httpx.NewFailureLimiter(100, 5*time.Minute, cfg.Now)}
 	app.Get(ResourcePath, s.resourceMetadata)
 	app.Get(ResourcePath+MCPPath, s.resourceMetadata)
+	if cfg.Store.o.Orgs {
+		app.Get(ResourcePath+mcpauth.OrgRoute, s.orgResourceMetadata)
+	}
 	app.Get(ServerPath, s.serverMetadata)
 	app.Post(RegisterPath, httpx.RateLimit(registrationsPerHour, time.Hour, cfg.Now), s.register)
 	app.Get(AuthorizePath, s.authorizePage)
@@ -114,9 +127,39 @@ func Mount(app fiber.Router, cfg Config) *Server {
 
 func (s *Server) resource() string { return s.base + MCPPath }
 
+func (s *Server) orgResource(org uuid.UUID) string { return s.base + mcpauth.OrgPath(org) }
+
+// resourceOrg reads a request's resource: the endpoint itself, with a nil org,
+// or one org's own address.
+func (s *Server) resourceOrg(resource string) (uuid.UUID, bool) {
+	if resource == s.resource() {
+		return uuid.Nil, true
+	}
+	path, ok := strings.CutPrefix(resource, s.base)
+	if !ok || !s.cfg.Store.o.Orgs {
+		return uuid.Nil, false
+	}
+	return mcpauth.ParseOrgPath(path)
+}
+
 func (s *Server) resourceMetadata(c *fiber.Ctx) error {
+	return s.describe(c, s.resource())
+}
+
+// orgResourceMetadata looks nothing up, so it says nothing about whether the
+// org exists.
+func (s *Server) orgResourceMetadata(c *fiber.Ctx) error {
+	path, _ := strings.CutPrefix(c.Path(), ResourcePath)
+	org, ok := mcpauth.ParseOrgPath(path)
+	if !ok {
+		return fiber.ErrNotFound
+	}
+	return s.describe(c, s.orgResource(org))
+}
+
+func (s *Server) describe(c *fiber.Ctx, resource string) error {
 	return c.JSON(fiber.Map{
-		"resource":                 s.resource(),
+		"resource":                 resource,
 		"authorization_servers":    []string{s.base},
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            s.cfg.App,

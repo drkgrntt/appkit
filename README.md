@@ -13,7 +13,7 @@ Shared plumbing for small Go web apps built on Fiber and Postgres.
 | `invite` | An org owner invites someone by email: routes, single-use links, the Settings section and the accept pages |
 | `mail` | Plain-text email through Mailgun (`MG_DOMAIN`, `MG_KEY`, `MG_FROM`, optional `MG_API_BASE`) |
 | `apikey` | API tokens: how one is made, hashed and named. `apikey/orgkeys` (one org per token) and `apikey/userkeys` (one user, with expiry) keep the records |
-| `mcpauth` | Bearer-token check in front of an MCP handler, with an Origin check and a bad-token limit |
+| `mcpauth` | Bearer-token check in front of an MCP handler, with an Origin check, a bad-token limit and, with orgs, an address per org |
 | `oauth` | Sign-in for MCP connectors (Claude, ChatGPT): an OAuth 2.1 server with client registration, consent, rotating tokens and the Settings section |
 | `session` | Browser sessions: tokens, lifetimes, the cookie, rotating and signing out. `session/orgsessions` (one org at a time, with switching) and `session/usersessions` (one user) keep the records |
 | `usage` | Counts of signed-in pages (by route pattern) and MCP tool calls per org, user and day: buffered writes, a year's retention, the owner's report |
@@ -32,8 +32,9 @@ Notes:
 - `invite` expects an `invites` table and `orgs.member_limit`; its package comment lists them. Add the path `invite.Public` names to your app's public ones, and mount `account` too, which serves the page's script.
 - `oauth` expects `oauth_clients`, `oauth_grants` and `oauth_tokens`; its package comment lists the columns. To wire it:
   - The migration adds the foreign keys and triggers that end grants: on member removal, demotion and password change.
-  - `oauth.Mount`, then add `oauth.Public` to your public paths and `oauth.CookieFree` to the same-origin check's exempt ones.
+  - `oauth.Mount`, then add `oauth.Public` to your public paths, and `oauth.CookieFree` and `mcpauth.IsPath` to the same-origin check's exempt ones. `mcpauth.IsPath` is public too.
   - At `/mcp`, send a token `Store.Owns` to `Store.Authenticate`, and set `mcpauth.Config.ResourceMetadata` to `oauth.MetadataURL(baseURL)`.
+  - With orgs, serve it with `mcpauth.Mount`, which adds an address per org (`/mcp/o/<org id>`), so one client can hold a connector for each. There the credential's org, read with `orgctx` from the `Scope`, must be the address's. Consent for that address is fixed to its org.
   - After log in, redirect to `oauth.AfterLogin(c, "/")`. Call `Store.RevokeUser` on sign out everywhere. Show `Server.Section` in Settings.
   - Only Claude's, ChatGPT's and loopback redirect addresses can register (`oauth/redirect.go`).
 - `usage` expects a `usage_counts` table; its package comment lists the columns. Mount `Recorder.Middleware` after the session check, put `Recorder.Context` on an MCP request, call `usage.CountTool` from the tool wrapper, serve `usage.Read` as a tool and call `Recorder.Close` on shutdown. Its age-based prune is the one statement that spans orgs.

@@ -43,6 +43,9 @@ type request struct {
 	values         url.Values
 	oauthError     string
 	errDescription string
+	// org is set when the request is for one org's own address. The grant can
+	// then be for that org only.
+	org uuid.UUID
 }
 
 var errBadRequest = errors.New("bad authorization request")
@@ -92,8 +95,13 @@ func (s *Server) parse(ctx context.Context, raw string) (request, error) {
 		return fail("unsupported_response_type", "Only response_type=code is supported.")
 	case r.values.Get("code_challenge_method") != "S256" || !challengeShape.MatchString(r.challenge):
 		return fail("invalid_request", "PKCE with S256 is required.")
-	case r.values.Has("resource") && r.values.Get("resource") != s.resource():
-		return fail("invalid_target", "Unknown resource.")
+	}
+	if r.values.Has("resource") {
+		org, ok := s.resourceOrg(r.values.Get("resource"))
+		if !ok {
+			return fail("invalid_target", "Unknown resource.")
+		}
+		r.org = org
 	}
 	return r, nil
 }
@@ -120,6 +128,28 @@ func (s *Server) page(c *fiber.Ctx, status int, data consentData) error {
 func (s *Server) badRequest(c *fiber.Ctx) error {
 	c.Status(fiber.StatusBadRequest)
 	return s.cfg.Page(c, "Can't connect", refused(s.cfg.App))
+}
+
+// ownedOrg is the org of an address, as the only choice, or nothing if the user
+// can't connect an app to it.
+func (s *Server) ownedOrg(ctx context.Context, userID, orgID uuid.UUID) ([]orgctx.Choice, error) {
+	ok, err := s.cfg.Store.allowed(ctx, s.cfg.DB, userID, orgID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	name, err := s.orgName(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return []orgctx.Choice{{ID: orgID, Name: name}}, nil
+}
+
+func (s *Server) orgName(ctx context.Context, orgID uuid.UUID) (string, error) {
+	var name string
+	if err := s.cfg.DB.QueryRowContext(ctx, `SELECT name FROM orgs WHERE id = $1`, orgID).Scan(&name); err != nil {
+		return "", fmt.Errorf("find org: %w", err)
+	}
+	return name, nil
 }
 
 // orgs are those the user can connect an app to: the ones they own.
@@ -184,7 +214,12 @@ func (s *Server) authorizePage(c *fiber.Ctx) error {
 	}
 	status := fiber.StatusOK
 	if data.UsesOrgs {
-		if data.Orgs, err = s.orgs(ctx, userID); err != nil {
+		if data.Fixed = r.org != uuid.Nil; data.Fixed {
+			data.Orgs, err = s.ownedOrg(ctx, userID, r.org)
+		} else {
+			data.Orgs, err = s.orgs(ctx, userID)
+		}
+		if err != nil {
 			return err
 		}
 		data.Allowed = len(data.Orgs) > 0
@@ -282,9 +317,14 @@ func (s *Server) decide(c *fiber.Ctx) error {
 
 	var org uuid.NullUUID
 	if s.cfg.Store.o.Orgs {
-		id, err := uuid.Parse(form.Get("org_id"))
-		if err != nil {
-			return errNotYours
+		// An org's address decides the org. A form value may only agree with it.
+		id := r.org
+		if sent := form.Get("org_id"); sent != "" || id == uuid.Nil {
+			picked, err := uuid.Parse(sent)
+			if err != nil || id != uuid.Nil && picked != id {
+				return errNotYours
+			}
+			id = picked
 		}
 		org = uuid.NullUUID{UUID: id, Valid: true}
 	}

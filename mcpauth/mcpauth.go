@@ -13,9 +13,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
+	"github.com/google/uuid"
 
 	"github.com/drkgrntt/appkit/apikey"
 	"github.com/drkgrntt/appkit/httpx"
+	"github.com/drkgrntt/appkit/orgctx"
 )
 
 const (
@@ -49,13 +51,17 @@ type Config struct {
 	// Handler serves authenticated requests. Its context holds only what Scope
 	// put there, and is cancelled after 45 seconds.
 	Handler http.Handler
-	// ResourceMetadata is the address of the endpoint's OAuth metadata. A 401
-	// then names it, so a client knows where to sign in. Empty for none.
+	// ResourceMetadata is the address of the OAuth metadata for Path. A 401
+	// then names it, so a client knows where to sign in. A per-org address
+	// names its own, which is this followed by "/o/<org>". Empty for none.
 	ResourceMetadata string
 }
 
 // New returns the handler. Each call has its own count of bad tokens, so mount
-// one handler on all of an endpoint's verbs.
+// one handler on all of an endpoint's verbs and addresses (see Mount).
+//
+// At a per-org address, the context Scope makes must be for that org, by
+// orgctx, or the request is refused.
 func New(cfg Config) fiber.Handler {
 	if cfg.Now == nil || cfg.Authenticate == nil || cfg.Handler == nil {
 		panic("mcpauth: incomplete config")
@@ -63,10 +69,14 @@ func New(cfg Config) fiber.Handler {
 	failures := httpx.NewFailureLimiter(MaxFailures, Window, cfg.Now)
 
 	// invalid says a token was sent and refused.
-	unauthorized := func(c *fiber.Ctx, invalid bool) error {
+	unauthorized := func(c *fiber.Ctx, org uuid.UUID, invalid bool) error {
 		challenge := "Bearer"
 		if cfg.ResourceMetadata != "" {
-			challenge += ` resource_metadata="` + cfg.ResourceMetadata + `"`
+			metadata := cfg.ResourceMetadata
+			if org != uuid.Nil {
+				metadata += strings.TrimPrefix(OrgPath(org), Path)
+			}
+			challenge += ` resource_metadata="` + metadata + `"`
 			if invalid {
 				challenge += `, error="invalid_token"`
 			}
@@ -78,9 +88,19 @@ func New(cfg Config) fiber.Handler {
 		if from := c.Get(fiber.HeaderOrigin); from != "" && !httpx.OriginMatches(cfg.BaseURL, from) {
 			return fiber.NewError(fiber.StatusForbidden, "Cross-origin request refused.")
 		}
+		// The org this address is for, or nil at Path. The route is checked as
+		// well as the path, so a loosely matched spelling can't skip this.
+		var only uuid.UUID
+		if c.Route().Path == OrgRoute || strings.HasPrefix(c.Path(), orgPrefix) {
+			org, ok := ParseOrgPath(c.Path())
+			if !ok {
+				return fiber.ErrNotFound
+			}
+			only = org
+		}
 		scheme, secret, _ := strings.Cut(c.Get(fiber.HeaderAuthorization), " ")
 		if secret = strings.TrimSpace(secret); !strings.EqualFold(scheme, "Bearer") || secret == "" {
-			return unauthorized(c, false)
+			return unauthorized(c, only, false)
 		}
 		scope, err := cfg.Authenticate(c.UserContext(), secret, cfg.Now())
 		if errors.Is(err, apikey.ErrNoToken) {
@@ -92,7 +112,7 @@ func New(cfg Config) fiber.Handler {
 				}
 				failures.Fail(c)
 			}
-			return unauthorized(c, true)
+			return unauthorized(c, only, true)
 		}
 		if err != nil {
 			return err
@@ -100,12 +120,19 @@ func New(cfg Config) fiber.Handler {
 		if scope == nil {
 			return errors.New("mcpauth: token has no scope")
 		}
+		// The request's own context is fasthttp's, which is reused after the
+		// response, so give the handler a plain one.
+		scoped := scope(context.Background())
+		if only != uuid.Nil {
+			// A good token for another org is no guess, so it isn't counted.
+			if org, err := orgctx.From(scoped); err != nil || org != only {
+				return unauthorized(c, only, true)
+			}
+		}
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The request's own context is fasthttp's, which is reused after the
-			// response, so give the handler a plain one.
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(scoped, timeout)
 			defer cancel()
-			cfg.Handler.ServeHTTP(w, r.WithContext(scope(ctx)))
+			cfg.Handler.ServeHTTP(w, r.WithContext(ctx))
 		}))(c)
 	}
 }

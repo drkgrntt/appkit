@@ -107,8 +107,15 @@ func (s *Server) issue(c *fiber.Ctx) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if form.Has("resource") && form.Get("resource") != s.resource() {
-		return "", "", refuse("invalid_target", "Unknown resource.")
+	// The org of the resource named, if it names one; checked against the
+	// grant's below.
+	var only uuid.UUID
+	if form.Has("resource") {
+		org, ok := s.resourceOrg(form.Get("resource"))
+		if !ok {
+			return "", "", refuse("invalid_target", "Unknown resource.")
+		}
+		only = org
 	}
 
 	tx, err := s.cfg.DB.BeginTx(ctx, nil)
@@ -156,6 +163,10 @@ func (s *Server) issue(c *fiber.Ctx) (string, string, error) {
 	}
 	if !ok {
 		return "", "", errGrant
+	}
+	// Refused before anything is spent.
+	if only != uuid.Nil && only != t.org.UUID {
+		return "", "", refuse("invalid_target", "That connection is for another organization.")
 	}
 	spent := false
 	if !t.used.Valid {

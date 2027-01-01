@@ -13,10 +13,14 @@ type consentData struct {
 	Fields                   url.Values
 	Orgs                     []orgctx.Choice
 	UsesOrgs, Allowed        bool
+	// Fixed is set when the request's address names the org: Orgs then holds
+	// that one, or nothing.
+	Fixed bool
 }
 
 type sectionData struct {
 	URL      string
+	Org      string // the org the address is for, or "" with no orgs
 	Grants   []Grant
 	ShowUser bool
 	Location *time.Location
@@ -56,7 +60,11 @@ templ consent(d consentData) {
 		</form>
 		<p>An app calling itself <strong>{ d.Client }</strong> wants access. You will be sent back to <strong>{ d.Host }</strong>.</p>
 		if !d.Allowed {
-			<p class="error" role="alert">This account can't connect apps. Only an owner can, and the demo account can't.</p>
+			if d.Fixed {
+				<p class="error" role="alert">This account can't connect that organization. Only its owner can. Log in with another account, or check the connector's address.</p>
+			} else {
+				<p class="error" role="alert">This account can't connect apps. Only an owner can, and the demo account can't.</p>
+			}
 			<form method="post" action={ templ.SafeURL(AuthorizePath) } class="form">
 				@requestFields(d.Fields)
 				<div class="actions"><button type="submit" name="decision" value="cancel">Cancel</button></div>
@@ -65,7 +73,11 @@ templ consent(d consentData) {
 			<p class="muted">Only continue if you started this yourself, just now.</p>
 			<form method="post" action={ templ.SafeURL(AuthorizePath) } class="form">
 				@requestFields(d.Fields)
-				if d.UsesOrgs {
+				if d.Fixed {
+					for _, o := range d.Orgs {
+						<p>Organization: <strong>{ o.Name }</strong></p>
+					}
+				} else if d.UsesOrgs {
 					<div class="field">
 						<label for="org_id">Organization</label>
 						<select id="org_id" name="org_id" required>
@@ -99,6 +111,9 @@ templ section(d sectionData) {
 	<h2>Connected apps</h2>
 	<p class="muted">To connect Claude or ChatGPT, add a custom connector there with this address:</p>
 	<p><code>{ d.URL }</code></p>
+	if d.Org != "" {
+		<p class="muted">Each organization has its own address. This one is for { d.Org }, so name the connector after it.</p>
+	}
 	if len(d.Grants) == 0 {
 		<p class="muted">No apps are connected.</p>
 	} else {

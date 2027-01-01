@@ -20,7 +20,8 @@ func (s *Server) manager(c *fiber.Ctx) (userID, orgID uuid.UUID, ok bool, err er
 }
 
 // Section is the Settings part: the connector address and the connected apps,
-// each with a Disconnect button. It is nil for someone who can't connect one.
+// each with a Disconnect button. With orgs the address is the current org's
+// own. It is nil for someone who can't connect one.
 func (s *Server) Section(c *fiber.Ctx) (templ.Component, error) {
 	userID, orgID, ok, err := s.manager(c)
 	if err != nil || !ok {
@@ -34,7 +35,14 @@ func (s *Server) Section(c *fiber.Ctx) (templ.Component, error) {
 	if s.cfg.Zone != nil {
 		zone = s.cfg.Zone(c)
 	}
-	return section(sectionData{URL: s.resource(), Grants: grants, ShowUser: s.cfg.Store.o.Orgs, Location: zone}), nil
+	data := sectionData{URL: s.resource(), Grants: grants, ShowUser: s.cfg.Store.o.Orgs, Location: zone}
+	if s.cfg.Store.o.Orgs {
+		data.URL = s.orgResource(orgID)
+		if data.Org, err = s.orgName(c.UserContext(), orgID); err != nil {
+			return nil, err
+		}
+	}
+	return section(data), nil
 }
 
 func (s *Server) disconnect(c *fiber.Ctx) error {
