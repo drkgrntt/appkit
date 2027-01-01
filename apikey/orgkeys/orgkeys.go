@@ -66,6 +66,14 @@ func (s Store) Create(ctx context.Context, db *sql.DB, name string, canWrite boo
 	})
 }
 
+// CreateTx is Create inside the caller's transaction, for a token that must not
+// be made unless something checked there still holds.
+func (s Store) CreateTx(ctx context.Context, tx *sql.Tx, name string, canWrite bool, createdBy uuid.UUID) (string, error) {
+	return s.create(ctx, tx, name, canWrite, func() (uuid.NullUUID, error) {
+		return uuid.NullUUID{UUID: createdBy, Valid: createdBy != uuid.Nil}, nil
+	})
+}
+
 // CreateByUser is Create recording the person in the context as the maker. It
 // fails with orgctx.ErrNoUser when there is none.
 func (s Store) CreateByUser(ctx context.Context, db *sql.DB, name string, canWrite bool) (string, error) {
@@ -75,8 +83,13 @@ func (s Store) CreateByUser(ctx context.Context, db *sql.DB, name string, canWri
 	})
 }
 
+// execer is a *sql.DB or a *sql.Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // maker is asked only after the name and org are known to be good.
-func (s Store) create(ctx context.Context, db *sql.DB, name string, canWrite bool, maker func() (uuid.NullUUID, error)) (string, error) {
+func (s Store) create(ctx context.Context, db execer, name string, canWrite bool, maker func() (uuid.NullUUID, error)) (string, error) {
 	name, err := apikey.CheckName(name)
 	if err != nil {
 		return "", err

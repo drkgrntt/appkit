@@ -16,6 +16,10 @@ type consentData struct {
 	// Fixed is set when the request's address names the org: Orgs then holds
 	// that one, or nothing.
 	Fixed bool
+	// NeedsCode asks for a second factor's code with Allow, and Problem is why
+	// the last one was refused.
+	NeedsCode bool
+	Problem   string
 }
 
 type sectionData struct {
@@ -70,6 +74,9 @@ templ consent(d consentData) {
 				<div class="actions"><button type="submit" name="decision" value="cancel">Cancel</button></div>
 			</form>
 		} else {
+			if d.Problem != "" {
+				<p class="error" role="alert">{ d.Problem }</p>
+			}
 			<p class="muted">Only continue if you started this yourself, just now.</p>
 			<form method="post" action={ templ.SafeURL(AuthorizePath) } class="form">
 				@requestFields(d.Fields)
@@ -91,9 +98,16 @@ templ consent(d consentData) {
 					<label><input type="checkbox" name="allow_write" value="1"/> Allow changes</label>
 					<p class="muted">Without this it can only read.</p>
 				</div>
+				if d.NeedsCode {
+					<div class="field">
+						<label for={ codeField }>Code from your authenticator app</label>
+						<input id={ codeField } name={ codeField } required autocomplete="one-time-code" maxlength="32" autocapitalize="off" spellcheck="false"/>
+						<p class="muted">A recovery code works too.</p>
+					</div>
+				}
 				<div class="actions">
 					<button type="submit" name="decision" value="allow">Allow</button>
-					<button type="submit" name="decision" value="cancel" class="button-quiet">Cancel</button>
+					<button type="submit" name="decision" value="cancel" class="button-quiet" formnovalidate?={ d.NeedsCode }>Cancel</button>
 				</div>
 			</form>
 		}

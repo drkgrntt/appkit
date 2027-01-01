@@ -128,7 +128,7 @@ func (w *world) later(d time.Duration) {
 	w.now = w.now.Add(d)
 }
 
-func newWorld(t *testing.T, orgs bool) *world {
+func newWorld(t *testing.T, orgs bool, second ...oauth.SecondFactor) *world {
 	t.Helper()
 	schema := userSchema
 	if orgs {
@@ -174,8 +174,13 @@ func newWorld(t *testing.T, orgs bool) *world {
 		}
 		return id, nil
 	}
+	var factor oauth.SecondFactor
+	if len(second) > 0 {
+		factor = second[0]
+	}
 	w.server = oauth.Mount(w.app, oauth.Config{
-		DB: w.db, Now: w.clock, BaseURL: base + "/", App: "testapp", Store: w.store,
+		SecondFactor: factor,
+		DB:           w.db, Now: w.clock, BaseURL: base + "/", App: "testapp", Store: w.store,
 		Mail: w.mail, Tasks: w.tasks, SecureCookies: true, SignedIn: signedIn,
 		Logout: func(c *fiber.Ctx) error { c.Set("X-Logged-Out", "yes"); return nil },
 		UserID: func(c *fiber.Ctx) uuid.UUID { id, _ := signedIn(c, w.db); return id },

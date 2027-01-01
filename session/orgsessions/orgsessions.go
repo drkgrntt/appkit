@@ -108,8 +108,8 @@ func (s Store) Switch(ctx context.Context, db *sql.DB, sessionID, userID, orgID 
 
 // EndAll signs an account out of every org, inside the caller's transaction.
 //
-// It is the one statement on sessions that names no org, and an app's rule that
-// every statement does must exempt it. Going org by org would miss a session
+// This and EndOthers and EndAllHeld are the statements on sessions that name no
+// org, and an app's rule that every statement does must exempt them. Going org by org would miss a session
 // that switched to an org already done.
 func (s Store) EndAll(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
@@ -153,4 +153,53 @@ func ids(rows *sql.Rows) ([]uuid.UUID, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// EndOthers signs an account out everywhere but the session keep, inside the
+// caller's transaction. held is false, and nothing is ended, when keep is not
+// one of the account's sessions any more.
+//
+// Like EndAll, it names no org.
+func (s Store) EndOthers(ctx context.Context, tx *sql.Tx, userID, keep uuid.UUID) (held bool, err error) {
+	var id uuid.UUID
+	err = tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`, keep, userID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find session: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, keep); err != nil {
+		return false, fmt.Errorf("end other sessions: %w", err)
+	}
+	return true, nil
+}
+
+// EndAllHeld is EndAll for a request made by one session: held reports whether
+// that session was still signed in. When it was not, the caller should roll
+// back and not sign the person in again.
+func (s Store) EndAllHeld(ctx context.Context, tx *sql.Tx, userID, sessionID uuid.UUID) (held bool, err error) {
+	err = tx.QueryRowContext(ctx, `
+		WITH ended AS (DELETE FROM sessions WHERE user_id = $1 RETURNING id)
+		SELECT EXISTS (SELECT 1 FROM ended WHERE id = $2)`, userID, sessionID).Scan(&held)
+	if err != nil {
+		return false, fmt.Errorf("end sessions: %w", err)
+	}
+	return held, nil
+}
+
+// Held locks the session inside tx and reports whether it is still signed in at
+// now. Until tx ends, nothing can end it, so what tx writes was written by a
+// session that was live. Lock the user's row first where EndOthers may run.
+func (s Store) Held(ctx context.Context, tx *sql.Tx, userID, sessionID uuid.UUID, now time.Time) (bool, error) {
+	var id uuid.UUID
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM sessions WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE`, sessionID, userID, now).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check session: %w", err)
+	}
+	return true, nil
 }

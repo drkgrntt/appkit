@@ -17,6 +17,7 @@ import (
 	"github.com/drkgrntt/appkit/apikey"
 	"github.com/drkgrntt/appkit/httpx"
 	"github.com/drkgrntt/appkit/orgctx"
+	"github.com/drkgrntt/appkit/twofactor"
 )
 
 const (
@@ -206,13 +207,20 @@ func (s *Server) authorizePage(c *fiber.Ctx) error {
 		return s.logInFirst(c, r)
 	}
 
-	data := consentData{App: s.cfg.App, Client: r.client.name, Fields: r.values, UsesOrgs: s.cfg.Store.o.Orgs}
+	return s.showConsent(c, r, userID, fiber.StatusOK, "")
+}
+
+// showConsent is the page that asks a signed-in user. problem is why their last
+// Allow was refused.
+func (s *Server) showConsent(c *fiber.Ctx, r request, userID uuid.UUID, status int, problem string) error {
+	ctx := c.UserContext()
+	var err error
+	data := consentData{App: s.cfg.App, Client: r.client.name, Fields: r.values, UsesOrgs: s.cfg.Store.o.Orgs, Problem: problem}
 	origin, host := originAndHost(r.redirect)
 	data.Host = host
 	if data.Email, err = s.email(ctx, userID); err != nil {
 		return err
 	}
-	status := fiber.StatusOK
 	if data.UsesOrgs {
 		if data.Fixed = r.org != uuid.Nil; data.Fixed {
 			data.Orgs, err = s.ownedOrg(ctx, userID, r.org)
@@ -228,6 +236,10 @@ func (s *Server) authorizePage(c *fiber.Ctx) error {
 	}
 	if !data.Allowed {
 		status = fiber.StatusForbidden
+	} else if s.cfg.SecondFactor != nil {
+		if data.NeedsCode, err = s.cfg.SecondFactor.Enabled(ctx, userID); err != nil {
+			return err
+		}
 	}
 	// Posting the form redirects to the client.
 	httpx.AllowFormAction(c, origin)
@@ -334,6 +346,25 @@ func (s *Server) decide(c *fiber.Ctx) error {
 	}
 	if !ok {
 		return errNotYours
+	}
+	if s.cfg.SecondFactor != nil {
+		on, err := s.cfg.SecondFactor.Enabled(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if on {
+			if err := s.cfg.SecondFactor.Check(ctx, userID, form.Get(codeField)); err != nil {
+				message, theirs := twofactor.Message(err)
+				if !theirs {
+					return err
+				}
+				status := fiber.StatusUnprocessableEntity
+				if errors.Is(err, twofactor.ErrTooManyTries) {
+					status = fiber.StatusTooManyRequests
+				}
+				return s.showConsent(c, r, userID, status, message)
+			}
+		}
 	}
 	code, err := s.grant(c, r, userID, org, form.Get("allow_write") == "1")
 	if err != nil {

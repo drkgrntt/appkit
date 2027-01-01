@@ -294,11 +294,80 @@ func TestEndAllCannotBeEscapedBySwitchingOrg(t *testing.T) {
 	}
 }
 
-// Signing an account out everywhere is the one statement on sessions that names
-// no org: it is about the account, and going org by org could miss a session
-// that moved between statements.
-const endAll = `DELETE FROM sessions WHERE user_id = $1`
+// Signing an account out, everywhere or everywhere else, names no org: it is
+// about the account, and going org by org could miss a session that moved
+// between statements.
+var accountWide = []string{
+	`DELETE FROM sessions WHERE user_id = $1`,
+	`SELECT id FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+	`SELECT id FROM sessions WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE`,
+	`DELETE FROM sessions WHERE user_id = $1 AND id <> $2`,
+	`
+		WITH ended AS (DELETE FROM sessions WHERE user_id = $1 RETURNING id)
+		SELECT EXISTS (SELECT 1 FROM ended WHERE id = $2)`,
+}
 
 func TestEverySQLStatementFiltersByOrg(t *testing.T) {
-	sqllint.Rules{Tables: []string{"sessions"}, Exempt: []string{endAll}}.Scan(t, 5, ".")
+	sqllint.Rules{Tables: []string{"sessions"}, Exempt: accountWide}.Scan(t, 5, ".")
+}
+
+// Turning on a second factor and changing a password both act for one session,
+// which must still be signed in when they commit.
+func TestEndOthersAndEndAllHeld(t *testing.T) {
+	db := open(t)
+	user, other, org := newID(t, db, "users"), newID(t, db, "users"), newID(t, db, "orgs")
+	join(t, db, user, org)
+	join(t, db, other, org)
+	make := func(u uuid.UUID) uuid.UUID {
+		t.Helper()
+		token, err := store.Create(ctx, db, u, org, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := store.Find(ctx, db, token, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.ID
+	}
+	inTx := func(f func(tx *sql.Tx) (bool, error)) bool {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, err := f(tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	mine, _, theirs := make(user), make(user), make(other)
+
+	held := func(session uuid.UUID, at time.Time) bool {
+		return inTx(func(tx *sql.Tx) (bool, error) { return store.Held(ctx, tx, user, session, at) })
+	}
+	if !held(mine, now) || held(theirs, now) || held(uuid.New(), now) || held(mine, now.Add(session.Lifetime)) {
+		t.Error("Held is for a live session of that account only")
+	}
+
+	if inTx(func(tx *sql.Tx) (bool, error) { return store.EndOthers(ctx, tx, user, theirs) }) {
+		t.Error("another account's session counted as this one's")
+	}
+	if count(t, db, user) != 2 {
+		t.Error("sessions were ended for a session that is not held")
+	}
+	if !inTx(func(tx *sql.Tx) (bool, error) { return store.EndOthers(ctx, tx, user, mine) }) || count(t, db, user) != 1 || count(t, db, other) != 1 {
+		t.Error("EndOthers did not keep just the one", count(t, db, user), count(t, db, other))
+	}
+	if inTx(func(tx *sql.Tx) (bool, error) { return store.EndAllHeld(ctx, tx, user, theirs) }) || count(t, db, other) != 1 {
+		t.Error("another account's session counted as held, or was ended")
+	}
+	mine = make(user)
+	if !inTx(func(tx *sql.Tx) (bool, error) { return store.EndAllHeld(ctx, tx, user, mine) }) || count(t, db, user) != 0 {
+		t.Error("EndAllHeld did not end them all")
+	}
 }

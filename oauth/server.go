@@ -93,7 +93,20 @@ type Config struct {
 	Zone func(c *fiber.Ctx) *time.Location
 	// Page renders body in the app's shell, signed out or in.
 	Page func(c *fiber.Ctx, title string, body templ.Component) error
+	// SecondFactor, if set, makes a user who has one give a fresh code to allow
+	// a connection. A *twofactor.Store is one. Nil asks for nothing.
+	SecondFactor SecondFactor
 }
+
+// SecondFactor is what consent needs of package twofactor. Check returns the
+// errors that package does.
+type SecondFactor interface {
+	Enabled(ctx context.Context, userID uuid.UUID) (bool, error)
+	Check(ctx context.Context, userID uuid.UUID, code string) error
+}
+
+// codeField is the consent form's field for a second factor's code.
+const codeField = "two_factor_code"
 
 // Server is a mounted Config.
 type Server struct {
