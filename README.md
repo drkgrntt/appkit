@@ -16,6 +16,7 @@ Shared plumbing for small Go web apps built on Fiber and Postgres.
 | `mcpauth` | Bearer-token check in front of an MCP handler, with an Origin check and a bad-token limit |
 | `oauth` | Sign-in for MCP connectors (Claude, ChatGPT): an OAuth 2.1 server with client registration, consent, rotating tokens and the Settings section |
 | `session` | Browser sessions: tokens, lifetimes, the cookie, rotating and signing out. `session/orgsessions` (one org at a time, with switching) and `session/usersessions` (one user) keep the records |
+| `usage` | Counts of signed-in pages (by route pattern) and MCP tool calls per org, user and day: buffered writes, a year's retention, the owner's report |
 | `theme` | The light or dark choice: its cookie, the middleware that reads it and the handler that saves it |
 | `ui` | The base rules of the apps' stylesheet, the theme picker and the Settings nav link |
 | `sqllint` | Test check: SQL on owned tables must filter or insert `org_id` (or another column) |
@@ -35,6 +36,7 @@ Notes:
   - At `/mcp`, send a token `Store.Owns` to `Store.Authenticate`, and set `mcpauth.Config.ResourceMetadata` to `oauth.MetadataURL(baseURL)`.
   - After log in, redirect to `oauth.AfterLogin(c, "/")`. Call `Store.RevokeUser` on sign out everywhere. Show `Server.Section` in Settings.
   - Only Claude's, ChatGPT's and loopback redirect addresses can register (`oauth/redirect.go`).
+- `usage` expects a `usage_counts` table; its package comment lists the columns. Mount `Recorder.Middleware` after the session check, put `Recorder.Context` on an MCP request, call `usage.CountTool` from the tool wrapper, serve `usage.Read` as a tool and call `Recorder.Close` on shutdown. Its age-based prune is the one statement that spans orgs.
 - `sqllint` only reads the directories you give it.
 - `ui.WithBase` puts `ui/base.css` in front of your stylesheet, so the page still loads one file at one address. Your stylesheet sets `--accent`, `--accent-soft` and `--accent-text` (light, dark and `data-theme="dark"`) and your own menu breakpoint. Hash the file it serves, not the one on disk, if you version its address.
 - `ui` is written in [templ](https://templ.guide). Use the templ version in `go.mod`; `make generate` rewrites the committed `*_templ.go` files.
