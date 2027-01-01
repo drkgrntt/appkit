@@ -27,4 +27,6 @@ Notes:
 - `ui.WithBase` puts `ui/base.css` in front of your stylesheet, so the page still loads one file at one address. Your stylesheet sets `--accent`, `--accent-soft` and `--accent-text` (light, dark and `data-theme="dark"`) and your own menu breakpoint. Hash the file it serves, not the one on disk, if you version its address.
 - `ui` is written in [templ](https://templ.guide). Use the templ version in `go.mod`; `make generate` rewrites the committed `ui_templ.go`.
 
-`make all` builds, vets and tests. The tests need Docker.
+`make all` builds, vets and tests. The tests need Docker. CI runs it, then `govulncheck ./...`.
+
+`scripts/deploy.sh <app>...` deploys the apps by hand, once `main` is pushed and CI has passed.
