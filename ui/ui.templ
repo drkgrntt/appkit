@@ -1,0 +1,30 @@
+package ui
+
+import (
+	"slices"
+	"strconv"
+
+	"github.com/drkgrntt/appkit/theme"
+)
+
+// ThemePicker overrides the device's light or dark setting for this browser. It
+// marks the choice theme.Middleware put in the context.
+templ ThemePicker() {
+	<h2>Appearance</h2>
+	<form method="post" action={ templ.SafeURL(theme.Path) } class="actions">
+		for _, choice := range []struct{ Value, Label string }{ {"", "System"}, {"light", "Light"}, {"dark", "Dark"} } {
+			<button type="submit" name="theme" value={ choice.Value } class="button-quiet" aria-pressed={ strconv.FormatBool(theme.From(ctx) == choice.Value) }>{ choice.Label }</button>
+		}
+	</form>
+}
+
+// SettingsLink is the nav's way to Settings, apart from the sections. It is
+// marked current on /settings and on the paths in under, the pages Settings
+// leads to.
+templ SettingsLink(active string, under ...string) {
+	if active == "/settings" || slices.Contains(under, active) {
+		<a href="/settings" aria-current="page">Settings</a>
+	} else {
+		<a href="/settings">Settings</a>
+	}
+}

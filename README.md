@@ -12,6 +12,8 @@ Shared plumbing for small Go web apps built on Fiber and Postgres.
 | `apikey` | API tokens: how one is made, hashed and named. `apikey/orgkeys` (one org per token) and `apikey/userkeys` (one user, with expiry) keep the records |
 | `mcpauth` | Bearer-token check in front of an MCP handler, with an Origin check and a bad-token limit |
 | `session` | Browser sessions: tokens, lifetimes, the cookie, rotating and signing out. `session/orgsessions` (one org at a time, with switching) and `session/usersessions` (one user) keep the records |
+| `theme` | The light or dark choice: its cookie, the middleware that reads it and the handler that saves it |
+| `ui` | The base rules of the apps' stylesheet, the theme picker and the Settings nav link |
 | `sqllint` | Test check: SQL on owned tables must filter or insert `org_id` (or another column) |
 
 Notes:
@@ -22,5 +24,7 @@ Notes:
 - `orgkeys` and `userkeys` leave who may make or revoke a token, and refusing a demo account, to your app. Their package comments list the columns they expect.
 - `session` stores only a hash of each token. `orgsessions` and `usersessions` expect a `sessions` table whose columns their package comments list. Which paths are public, and what happens to sessions when a member is removed, are your app's.
 - `sqllint` only reads the directories you give it.
+- `ui.WithBase` puts `ui/base.css` in front of your stylesheet, so the page still loads one file at one address. Your stylesheet sets `--accent`, `--accent-soft` and `--accent-text` (light, dark and `data-theme="dark"`) and your own menu breakpoint. Hash the file it serves, not the one on disk, if you version its address.
+- `ui` is written in [templ](https://templ.guide). Use the templ version in `go.mod`; `make generate` rewrites the committed `ui_templ.go`.
 
 `make all` builds, vets and tests. The tests need Docker.
